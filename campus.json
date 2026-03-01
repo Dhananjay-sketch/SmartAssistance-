@@ -1,0 +1,86 @@
+{
+  "locations": [
+    "MainGate",
+    "Parking",
+    "Playground",
+    "GirlsHostel",
+    "HigherEducationBlock",
+    "Canteen",
+    "MechanicalBlock",
+    "CivilBlock",
+    "PharmacyBlock",
+    "BoysHostel",
+    "Library",
+    "ECEBlock",
+    "CSEBlock",
+    "AdminBlock",
+    "StaffParking"
+  ],
+
+  "paths": {
+    "MainGate": ["Parking"],
+    "Parking": ["MainGate", "Playground"],
+
+    "Playground": ["Parking", "GirlsHostel", "Canteen"],
+    "GirlsHostel": ["Playground", "HigherEducationBlock", "Canteen"],
+    "HigherEducationBlock": ["GirlsHostel"],
+
+    "Canteen": ["Playground", "GirlsHostel", "MechanicalBlock", "StaffParking"],
+    "StaffParking": ["Canteen", "AdminBlock"],
+    
+    "MechanicalBlock": ["Canteen", "CivilBlock", "AdminBlock"],
+    "AdminBlock": ["MechanicalBlock", "CSEBlock", "StaffParking"],
+
+    "CSEBlock": ["AdminBlock", "ECEBlock"],
+    "ECEBlock": ["CSEBlock", "Library"],
+    "Library": ["ECEBlock", "CivilBlock"],
+
+    "CivilBlock": ["MechanicalBlock", "Library", "PharmacyBlock", "BoysHostel"],
+    "PharmacyBlock": ["CivilBlock", "BoysHostel"],
+    "BoysHostel": ["PharmacyBlock", "CivilBlock"]
+  },
+
+  "distances": {
+    "MainGate-Parking": 1, "Parking-MainGate": 1,
+
+    "Parking-Playground": 3, "Playground-Parking": 3,
+    "Playground-GirlsHostel": 2, "GirlsHostel-Playground": 2,
+    "GirlsHostel-HigherEducationBlock": 2, "HigherEducationBlock-GirlsHostel": 2,
+
+    "Playground-Canteen": 2, "Canteen-Playground": 2,
+    "GirlsHostel-Canteen": 2, "Canteen-GirlsHostel": 2,
+
+    "Canteen-MechanicalBlock": 2, "MechanicalBlock-Canteen": 2,
+    "MechanicalBlock-AdminBlock": 2, "AdminBlock-MechanicalBlock": 2,
+    "Canteen-StaffParking": 1, "StaffParking-Canteen": 1,
+    "StaffParking-AdminBlock": 1, "AdminBlock-StaffParking": 1,
+
+    "MechanicalBlock-CivilBlock": 2, "CivilBlock-MechanicalBlock": 2,
+    "CivilBlock-PharmacyBlock": 1, "PharmacyBlock-CivilBlock": 1,
+    "PharmacyBlock-BoysHostel": 1, "BoysHostel-PharmacyBlock": 1,
+    "CivilBlock-BoysHostel": 2, "BoysHostel-CivilBlock": 2,
+
+    "CivilBlock-Library": 1, "Library-CivilBlock": 1,
+    "Library-ECEBlock": 1, "ECEBlock-Library": 1,
+    "ECEBlock-CSEBlock": 1, "CSEBlock-ECEBlock": 1,
+    "AdminBlock-CSEBlock": 2, "CSEBlock-AdminBlock": 2
+  },
+
+  "coords": {
+    "MainGate": [13.0499529, 77.7199737],
+    "Parking": [13.0500541, 77.7194138],
+    "Playground": [13.0506473, 77.7168094],
+    "GirlsHostel": [13.0499434, 77.7176768],
+    "HigherEducationBlock": [13.0491696, 77.7164855],
+    "Canteen": [13.0504993, 77.7157030],
+    "MechanicalBlock": [13.0502481, 77.7154153],
+    "CivilBlock": [13.0502481, 77.7154153],
+    "PharmacyBlock": [13.0495462, 77.7156383],
+    "BoysHostel": [13.0492810, 77.7152185],
+    "Library": [13.0499320, 77.7151233],
+    "ECEBlock": [13.0503144, 77.7148889],
+    "CSEBlock": [13.0504859, 77.7143451],
+    "AdminBlock": [13.0506028, 77.7147853],
+    "StaffParking": [13.0505297, 77.7152584]
+  }
+}

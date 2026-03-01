@@ -1,0 +1,231 @@
+<!doctype html>
+<html>
+<head>
+  <meta name="viewport" content="width=device-width,initial-scale=1"/>
+  <title>EPCET Dead-Reckoning Navigator (No GPS)</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <style>
+    body{font-family:Arial;margin:0}
+    #map{height:60vh}
+    .controls{padding:10px}
+    select,button,input{padding:10px;margin:6px 0;width:100%;font-size:16px;border-radius:8px}
+    .info{font-size:14px;color:#333;margin-top:6px}
+  </style>
+</head>
+<body>
+
+<div class="controls">
+  <label><strong>Start Location (select where you are now):</strong></label>
+  <select id="startNode"></select>
+  <button id="setStart">Set Start Location</button>
+
+  <label><strong>Destination:</strong></label>
+  <select id="destNode"></select>
+  <button id="setDest">Set Destination</button>
+
+  <div style="display:flex;gap:8px">
+    <button id="startBtn" style="flex:1;background:#2ecc71;color:white">Start Walk</button>
+    <button id="stopBtn" style="flex:1;background:#e74c3c;color:white">Stop</button>
+  </div>
+
+  <div style="display:flex;gap:8px">
+    <button id="manualStep" style="flex:1">+ Step (manual)</button>
+    <input id="stepLen" type="number" value="0.78" step="0.01" style="flex:1" />
+  </div>
+
+  <div class="info">
+    Heading: <span id="heading">--</span> ° &nbsp; • &nbsp;
+    Steps: <span id="steps">0</span> &nbsp; • &nbsp;
+    Position: <span id="pos">not set</span>
+  </div>
+
+  <div class="info">
+    <small>Notes: Enable device orientation when prompted. Calibrate step length (meters). Manual step adds one step without walking.</small>
+  </div>
+</div>
+
+<div id="map"></div>
+
+<script>
+/* ---------- Utilities (bearing -> latlon) ---------- */
+/* Returns [lat, lon] of point starting at (lat,lon) moved 'dist' meters at 'bearing' degrees */
+function destPoint(lat, lon, dist, bearing){
+  const R = 6371000; // meters
+  const brng = bearing * Math.PI/180;
+  const lat1 = lat * Math.PI/180;
+  const lon1 = lon * Math.PI/180;
+  const lat2 = Math.asin(Math.sin(lat1)*Math.cos(dist/R) + Math.cos(lat1)*Math.sin(dist/R)*Math.cos(brng));
+  const lon2 = lon1 + Math.atan2(Math.sin(brng)*Math.sin(dist/R)*Math.cos(lat1), Math.cos(dist/R)-Math.sin(lat1)*Math.sin(lat2));
+  return [lat2*180/Math.PI, lon2*180/Math.PI];
+}
+
+/* ---------- Map init ---------- */
+const map = L.map('map').setView([0,0], 2);
+
+L.tileLayer(
+  "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",
+  { maxZoom: 19 }
+).addTo(map);
+
+let markerUser = null, markerDest = null, routeLine = null;
+let COORDS = {}; // loaded from server
+let LOCS = [];
+
+/* fetch map data from server */
+async function loadMapData(){
+  const r = await fetch('/map_data');
+  const j = await r.json();
+  COORDS = j.coords;
+  LOCS = j.locations;
+  const startSel = document.getElementById('startNode');
+  const destSel = document.getElementById('destNode');
+  startSel.innerHTML = destSel.innerHTML = "";
+  LOCS.forEach(n=>{
+    let o1=document.createElement('option'); o1.value=n; o1.textContent=n; startSel.appendChild(o1);
+    let o2=document.createElement('option'); o2.value=n; o2.textContent=n; destSel.appendChild(o2);
+    const c = COORDS[n];
+    if(c) L.circle([c[0],c[1]],{radius:5, color:'#333'}).addTo(map).bindPopup(n);
+  });
+  // center to MainGate if present
+  if(COORDS['MainGate']) map.setView([COORDS['MainGate'][0], COORDS['MainGate'][1]], 18);
+}
+loadMapData();
+
+/* ---------- Dead-Reckoning state ---------- */
+let heading = 0;           // degrees (0-360)
+let running = false;
+let stepCount = 0;
+let stepLen = parseFloat(document.getElementById('stepLen').value) || 0.78;
+let estPos = null;         // [lat,lon]
+let currentStart = null;
+
+/* ---------- Heading via DeviceOrientation ---------- */
+function enableHeading(){
+  if(window.DeviceOrientationEvent && typeof DeviceOrientationEvent.requestPermission==='function'){
+    DeviceOrientationEvent.requestPermission().then(res=>{
+      if(res==='granted') window.addEventListener('deviceorientation', onHeading);
+      else alert('Heading permission denied');
+    }).catch(()=>{ window.addEventListener('deviceorientation', onHeading); });
+  } else {
+    window.addEventListener('deviceorientation', onHeading);
+  }
+}
+function onHeading(e){
+  // alpha gives rotation around z axis (0-360)
+  heading = (e.alpha !== null) ? Math.round(e.alpha) : heading;
+  document.getElementById('heading').textContent = heading;
+}
+
+/* ---------- Simple step detector from DeviceMotion ---------- */
+/* Peak-based detector: looks for acceleration magnitude peaks */
+let accelBuffer = [];
+let lastStepTime = 0;
+function handleMotion(e){
+  const a = e.accelerationIncludingGravity;
+  if(!a) return;
+  const mag = Math.sqrt((a.x||0)**2 + (a.y||0)**2 + (a.z||0)**2);
+  accelBuffer.push({t: Date.now(), v: mag});
+  // keep buffer short
+  const now = Date.now();
+  accelBuffer = accelBuffer.filter(it => now - it.t < 1000);
+
+  // detect peak stronger than threshold and not too close to last step
+  const threshold = 12.0; // adjust if needed (device dependent)
+  const minInterval = 300; // ms between steps
+  const peak = accelBuffer.reduce((p,c)=> c.v>p.v?c:p, {v:0});
+  if(peak.v > threshold && now - lastStepTime > minInterval){
+    lastStepTime = now;
+    registerStep();
+  }
+}
+
+/* ---------- Register a step (update pos & send to server) ---------- */
+function registerStep(){
+  stepCount++;
+  document.getElementById('steps').textContent = stepCount;
+  stepLen = parseFloat(document.getElementById('stepLen').value) || stepLen;
+
+  if(!estPos){
+    alert('Set a Start Location first');
+    return;
+  }
+  // move estPos by stepLen along heading
+  const next = destPoint(estPos[0], estPos[1], stepLen, heading);
+  estPos = next;
+  document.getElementById('pos').textContent = estPos[0].toFixed(6)+', '+estPos[1].toFixed(6);
+
+  // update marker
+  if(!markerUser) markerUser = L.marker(estPos).addTo(map);
+  else markerUser.setLatLng(estPos);
+  map.panTo(estPos);
+
+  // notify server (same update_location endpoint)
+  fetch('/update_location', {
+    method:'POST',
+    headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({lat: estPos[0], lon: estPos[1]})
+  }).catch(e=>console.warn('network',e));
+}
+
+/* ---------- UI Controls ---------- */
+document.getElementById('setStart').onclick = ()=>{
+  const start = document.getElementById('startNode').value;
+  currentStart = start;
+  if(!COORDS[start]) return alert('No coords for '+start);
+  estPos = [COORDS[start][0], COORDS[start][1]];
+  document.getElementById('pos').textContent = estPos[0].toFixed(6)+', '+estPos[1].toFixed(6);
+  if(!markerUser) markerUser = L.marker(estPos).addTo(map); else markerUser.setLatLng(estPos);
+  map.setView(estPos, 18);
+
+  // send initial location to server to snap / compute route
+  fetch('/update_location', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({lat:estPos[0], lon:estPos[1]})});
+};
+
+document.getElementById('setDest').onclick = async ()=>{
+  const dest = document.getElementById('destNode').value;
+  // place dest marker visually
+  if(markerDest) map.removeLayer(markerDest);
+  markerDest = L.marker([COORDS[dest][0], COORDS[dest][1]], {icon: L.icon({iconUrl:'/static/arrow.png', iconSize:[32,32]})}).addTo(map).bindPopup(dest);
+  await fetch('/set_destination', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({node:dest})});
+  // request route and draw
+  const r = await fetch('/route'); const j = await r.json();
+  drawRoute(j.route);
+};
+
+function drawRoute(nodes){
+  if(routeLine) map.removeLayer(routeLine);
+  if(!nodes || nodes.length===0) return;
+  const latlngs = nodes.map(n => COORDS[n]).map(c => [c[0], c[1]]);
+  routeLine = L.polyline(latlngs, {color:'blue', weight:4}).addTo(map);
+}
+
+/* Start/Stop */
+document.getElementById('startBtn').onclick = ()=>{
+  if(running) return;
+  enableHeading();
+  window.addEventListener('devicemotion', handleMotion, {passive:true});
+  running = true;
+  alert('Dead-reckoning started. Walk naturally; or press +Step to add step manually.');
+};
+document.getElementById('stopBtn').onclick = ()=>{
+  if(!running) return;
+  window.removeEventListener('devicemotion', handleMotion);
+  running = false;
+  alert('Stopped.');
+};
+document.getElementById('manualStep').onclick = registerStep;
+
+/* allow user to change step length */
+document.getElementById('stepLen').onchange = (e)=>{ stepLen = parseFloat(e.target.value) || stepLen };
+
+/* load initial route periodically to redraw (server may re-route) */
+setInterval(async ()=>{
+  if(!estPos) return;
+  const r = await fetch('/route'); const j = await r.json();
+  drawRoute(j.route);
+}, 3000);
+
+</script>
+</body>
+</html>

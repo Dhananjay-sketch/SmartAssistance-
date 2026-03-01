@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <title>EPCET Campus Navigator</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <style>
+    body { margin:0; padding:0; font-family:Arial }
+    #map { height: 85vh; width:100%; }
+    #controls { padding:10px; }
+    button, select {
+      padding:10px;
+      margin:5px;
+      border-radius:10px;
+      font-size:16px;
+    }
+  </style>
+</head>
+<body>
+
+<div id="controls">
+  <select id="dest"></select>
+  <button id="set">Set Destination</button>
+  <button id="startGPS" style="background:#2ecc71;color:white;">Start GPS</button>
+  <button id="stopGPS" style="background:#e74c3c;color:white;">Stop</button>
+  <button id="enableCompass" style="background:#3498db;color:white;">Enable Compass</button>
+  <span id="heading" style="margin-left:10px;">Heading: --°</span>
+</div>
+
+<div id="map"></div>
+
+<script>
+const LOCS = [
+  "MainGate","Parking","Playground","GirlsHostel","HigherEducationBlock",
+  "Canteen","MechanicalBlock","CivilBlock","PharmacyBlock","BoysHostel",
+  "Library","ECEBlock","CSEBlock","AdminBlock","StaffParking"
+];
+
+let destSel = document.getElementById("dest");
+LOCS.forEach(l => { let o=document.createElement('option'); o.textContent=l; destSel.appendChild(o); });
+
+let map = L.map('map').setView([13.0085,77.7612], 17);
+L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 20 }).addTo(map);
+
+let userMarker = L.marker([13.0085,77.7612], {rotationAngle:0}).addTo(map);
+let destMarker = null;
+let routeLine = null;
+
+document.getElementById("set").onclick = async () => {
+  let node = destSel.value;
+  await fetch("/set_destination", {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({node})});
+  alert("Destination set: " + node);
+};
+
+let watchId = null;
+document.getElementById("startGPS").onclick = () => {
+  if (!navigator.geolocation){ alert("No GPS"); return; }
+
+  watchId = navigator.geolocation.watchPosition(async pos=>{
+    const {latitude, longitude} = pos.coords;
+    userMarker.setLatLng([latitude, longitude]);
+
+    const res = await fetch("/update_location", {
+      method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({lat:latitude, lon:longitude})
+    });
+    const routeRes = await fetch("/route");
+    const j = await routeRes.json();
+    if(j.route && j.route.length){
+      if(routeLine) map.removeLayer(routeLine);
+      const poly = j.route.map(x=>[latitude,longitude]); // just placeholder
+      routeLine = L.polyline(poly,{color:'blue',weight:4}).addTo(map);
+    }
+  }, e=>alert("GPS Error: "+e.message), {enableHighAccuracy:true});
+};
+
+document.getElementById("stopGPS").onclick = () => {
+  if(watchId) navigator.geolocation.clearWatch(watchId);
+};
+
+// --- COMPASS ---
+document.getElementById("enableCompass").onclick = async () => {
+  if(window.DeviceOrientationEvent && typeof DeviceOrientationEvent.requestPermission==="function"){
+    const p = await DeviceOrientationEvent.requestPermission();
+    if(p!=="granted"){ alert("Compass permission denied"); return; }
+  }
+  window.addEventListener("deviceorientation", e=>{
+    let heading = Math.round(e.alpha);
+    document.getElementById("heading").textContent = "Heading: "+heading+"°";
+    userMarker.setRotationAngle(heading);  // requires leaflet-rotatedmarker plugin if you want arrow rotation
+  });
+};
+</script>
+</body>
+</html>
